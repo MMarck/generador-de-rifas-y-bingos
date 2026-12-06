@@ -8,6 +8,7 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: VPS_hostinger  
     steps:
       - name: Desplegar cambios en el VPS vía SSH
         uses: appleboy/ssh-action@v1.0.3
