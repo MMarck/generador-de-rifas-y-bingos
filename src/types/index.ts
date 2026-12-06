@@ -101,3 +101,22 @@ export interface SheetLayout {
   horizontalCutLines: { x1: number; y: number; x2: number }[];
   verticalCutLines: { x: number; y1: number; y2: number }[];
 }
+
+export interface AuthUser {
+  id: number;
+  name: string;
+  email: string;
+}
+
+export interface SavedTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  category: ProjectType;
+  raffleConfig?: RaffleConfig;
+  bingoConfig?: BingoConfig;
+  sheetSettings: SheetSettings;
+  createdAt: string;
+  updatedAt: string;
+}
+

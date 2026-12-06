@@ -1,8 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
+  AuthUser,
   ProjectType,
   RaffleConfig,
   BingoConfig,
+  SavedTemplate,
   SheetSettings,
 } from './types';
 import { PRESET_TEMPLATES, PresetTemplate } from './utils/presets';
@@ -16,18 +18,18 @@ import { BingoEditor } from './components/BingoEditor';
 import { ImpositionControls } from './components/ImpositionControls';
 import { SingleItemModal } from './components/SingleItemModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { AuthModal } from './components/AuthModal';
+import { SaveTemplateModal } from './components/SaveTemplateModal';
 import {
   Sliders,
   LayoutGrid,
   CheckCircle,
   AlertCircle,
-  FileText,
-  Printer,
   Sparkles,
-  HelpCircle,
 } from 'lucide-react';
 
 const STORAGE_KEY = 'rifaprint_bingo_studio_state_v1';
+const GUEST_TEMPLATES_KEY = 'rifaprint_saved_templates_v1';
 
 export default function App() {
   const [projectType, setProjectType] = useState<ProjectType>('raffle');
@@ -48,18 +50,28 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'content' | 'imposition'>('content');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState<boolean>(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [isSaveTemplateModalOpen, setIsSaveTemplateModalOpen] = useState<boolean>(false);
+
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(
     null
   );
 
-  const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => {
-      setToast(null);
-    }, 3500);
-  };
+  const showToast = useCallback(
+    (message: string, type: 'success' | 'info' | 'error' = 'success') => {
+      setToast({ message, type });
+      setTimeout(() => {
+        setToast(null);
+      }, 3500);
+    },
+    []
+  );
 
-  // Load saved state from LocalStorage on mount
+  // Load saved draft state from LocalStorage on mount
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -75,8 +87,65 @@ export default function App() {
     }
   }, []);
 
-  // Save state to LocalStorage
-  const handleSaveToStorage = () => {
+  // Load saved templates from API when authenticated, or guest LocalStorage when logged out
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadTemplates = async () => {
+      if (authToken) {
+        try {
+          setIsLoadingTemplates(true);
+          const response = await fetch('/api/templates', {
+            headers: {
+              Authorization: `Bearer ${authToken}`,
+            },
+          });
+          if (response.status === 401) {
+            if (!cancelled) {
+              setAuthToken(null);
+              setCurrentUser(null);
+            }
+            return;
+          }
+          if (!response.ok) {
+            throw new Error('No se pudieron cargar las plantillas');
+          }
+          const data = (await response.json()) as { templates?: SavedTemplate[] };
+          if (!cancelled) {
+            setSavedTemplates(Array.isArray(data.templates) ? data.templates : []);
+          }
+        } catch {
+          if (!cancelled) {
+            showToast('No se pudieron sincronizar las plantillas guardadas', 'error');
+          }
+        } finally {
+          if (!cancelled) {
+            setIsLoadingTemplates(false);
+          }
+        }
+      } else {
+        try {
+          const raw = localStorage.getItem(GUEST_TEMPLATES_KEY);
+          const parsed = raw ? (JSON.parse(raw) as SavedTemplate[]) : [];
+          if (!cancelled) {
+            setSavedTemplates(Array.isArray(parsed) ? parsed : []);
+          }
+        } catch {
+          if (!cancelled) {
+            setSavedTemplates([]);
+          }
+        }
+      }
+    };
+
+    void loadTemplates();
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, showToast]);
+
+  // Save draft state to LocalStorage as well as saving named template
+  const persistCurrentDraft = () => {
     try {
       const data = {
         projectType,
@@ -85,10 +154,131 @@ export default function App() {
         sheetSettings,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-      showToast('¡Diseño y parámetros guardados en el almacenamiento local!');
     } catch {
-      showToast('Error al guardar datos en el navegador', 'error');
+      // ignore
     }
+  };
+
+  const handleSaveNamedTemplate = async (name: string, description: string) => {
+    persistCurrentDraft();
+
+    if (authToken) {
+      const response = await fetch('/api/templates', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          name,
+          description,
+          category: projectType,
+          raffleConfig: projectType === 'raffle' ? raffleConfig : undefined,
+          bingoConfig: projectType === 'bingo' ? bingoConfig : undefined,
+          sheetSettings,
+        }),
+      });
+
+      if (response.status === 401) {
+        setAuthToken(null);
+        setCurrentUser(null);
+        throw new Error('Tu sesión expiró. Inicia sesión nuevamente.');
+      }
+
+      const data = (await response.json()) as { template?: SavedTemplate; error?: string };
+      if (!response.ok || !data.template) {
+        throw new Error(data.error || 'No se pudo guardar la plantilla.');
+      }
+
+      setSavedTemplates((prev) => [data.template!, ...prev]);
+      showToast(`Plantilla "${data.template.name}" guardada en tu cuenta`);
+    } else {
+      const now = new Date().toISOString();
+      const newTemplate: SavedTemplate = {
+        id:
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `tpl_${Date.now()}`,
+        name,
+        description,
+        category: projectType,
+        raffleConfig: projectType === 'raffle' ? { ...raffleConfig } : undefined,
+        bingoConfig: projectType === 'bingo' ? { ...bingoConfig } : undefined,
+        sheetSettings: { ...sheetSettings },
+        createdAt: now,
+        updatedAt: now,
+      };
+      const updated = [newTemplate, ...savedTemplates];
+      setSavedTemplates(updated);
+      try {
+        localStorage.setItem(GUEST_TEMPLATES_KEY, JSON.stringify(updated));
+      } catch {
+        // ignore quota errors
+      }
+      showToast(`Plantilla "${name}" guardada en este navegador`);
+    }
+  };
+
+  const handleApplySavedTemplate = (tpl: SavedTemplate) => {
+    setProjectType(tpl.category);
+    if (tpl.category === 'raffle' && tpl.raffleConfig) {
+      setRaffleConfig({ ...tpl.raffleConfig });
+    } else if (tpl.category === 'bingo' && tpl.bingoConfig) {
+      setBingoConfig({ ...tpl.bingoConfig });
+    }
+    if (tpl.sheetSettings) {
+      setSheetSettings({ ...tpl.sheetSettings });
+    }
+    setCurrentPage(0);
+    showToast(`Plantilla "${tpl.name}" cargada correctamente`);
+  };
+
+  const handleDeleteSavedTemplate = async (id: string) => {
+    if (authToken) {
+      try {
+        const response = await fetch(`/api/templates/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+          },
+        });
+        if (response.status === 401) {
+          setAuthToken(null);
+          setCurrentUser(null);
+          showToast('Tu sesión expiró. Inicia sesión nuevamente.', 'error');
+          return;
+        }
+        if (!response.ok) {
+          showToast('No se pudo eliminar la plantilla', 'error');
+          return;
+        }
+        setSavedTemplates((prev) => prev.filter((item) => item.id !== id));
+        showToast('Plantilla eliminada');
+      } catch {
+        showToast('Error al eliminar la plantilla', 'error');
+      }
+    } else {
+      const next = savedTemplates.filter((item) => item.id !== id);
+      setSavedTemplates(next);
+      try {
+        localStorage.setItem(GUEST_TEMPLATES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      showToast('Plantilla eliminada');
+    }
+  };
+
+  const handleAuthSuccess = (token: string, user: AuthUser) => {
+    setAuthToken(token);
+    setCurrentUser(user);
+    showToast(`¡Bienvenido, ${user.name}!`);
+  };
+
+  const handleLogout = () => {
+    setAuthToken(null);
+    setCurrentUser(null);
+    showToast('Sesión cerrada', 'info');
   };
 
   // Generate items with memoization
@@ -132,19 +322,6 @@ export default function App() {
     setSheetSettings(preset.sheetSettings);
     setCurrentPage(0);
     showToast(`Plantilla "${preset.name}" cargada correctamente`);
-  };
-
-  // Reset to default
-  const handleReset = () => {
-    if (projectType === 'raffle') {
-      setRaffleConfig(PRESET_TEMPLATES[0].raffleConfig!);
-      setSheetSettings(PRESET_TEMPLATES[0].sheetSettings);
-    } else {
-      setBingoConfig(PRESET_TEMPLATES[3].bingoConfig!);
-      setSheetSettings(PRESET_TEMPLATES[3].sheetSettings);
-    }
-    setCurrentPage(0);
-    showToast('Valores restaurados por defecto');
   };
 
   // Direct PDF Download (Client-Side Vector 300 DPI)
@@ -245,11 +422,20 @@ export default function App() {
         projectType={projectType}
         onProjectTypeChange={handleProjectTypeChange}
         onApplyPreset={handleApplyPreset}
+        savedTemplates={savedTemplates}
+        isLoadingTemplates={isLoadingTemplates}
+        onApplySavedTemplate={handleApplySavedTemplate}
+        onDeleteSavedTemplate={handleDeleteSavedTemplate}
+        onOpenSaveTemplateModal={() => {
+          persistCurrentDraft();
+          setIsSaveTemplateModalOpen(true);
+        }}
         onPrintDirect={handlePrintDirect}
         onDownloadPdf={handleDownloadPdf}
         isGeneratingPdf={isGeneratingPdf}
-        onSaveToStorage={handleSaveToStorage}
-        onReset={handleReset}
+        currentUser={currentUser}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onLogout={handleLogout}
       />
 
       {/* Main Workspace (Split Screen: Controls on Left, Live Sheet Preview on Right) */}
@@ -343,6 +529,25 @@ export default function App() {
           bingoConfig={bingoConfig}
         />
       )}
+
+      {/* Auth Modal (Login / Register) */}
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        onAuthSuccess={handleAuthSuccess}
+      />
+
+      {/* Save Named Template Modal */}
+      <SaveTemplateModal
+        isOpen={isSaveTemplateModalOpen}
+        onClose={() => setIsSaveTemplateModalOpen(false)}
+        projectType={projectType}
+        defaultTitle={projectType === 'raffle' ? raffleConfig.title : bingoConfig.title}
+        sheetSettings={sheetSettings}
+        currentUser={currentUser}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onSaveTemplate={handleSaveNamedTemplate}
+      />
     </div>
   );
 }
