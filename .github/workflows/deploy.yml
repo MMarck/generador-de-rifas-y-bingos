@@ -1,0 +1,36 @@
+name: Deploy a VPS
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Desplegar cambios en el VPS vía SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            # Exportar PATH para que encuentre bun/node/npm en sesiones no interactivas
+            export PATH="$HOME/.bun/bin:/usr/local/bin:$PATH"
+
+            # 1. Ir a la carpeta donde clonaste el repo en el VPS
+            cd /ruta/donde/clonaste/generador-de-rifas-y-bingos
+
+            # 2. Descargar últimos cambios de main
+            git pull origin main
+
+            # 3. Instalar dependencias y compilar
+            bun install
+            bun run build
+
+            # 4. Copiar los archivos compilados a la carpeta del servidor web
+            cp -r dist/* /var/www/generador_rifasybingos/
+
+            # 5. reiniciar nginx para que tome los cambios
+            sudo systemctl restart nginx
