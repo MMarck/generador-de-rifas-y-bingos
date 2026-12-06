@@ -25,12 +25,18 @@ jobs:
             # 2. Descargar últimos cambios de main
             git pull origin main
 
-            # 3. Instalar dependencias y compilar
+            # 3. actualizar variables de entorno
+            cat << 'EOF' > .env
+            ${{ secrets.VPS_ENV_FILE }}
+            EOF
+            chmod 600 .env
+
+            # 4. Instalar dependencias y compilar
             bun install
             bun run build
 
-            # 4. Copiar los archivos compilados a la carpeta del servidor web
+            # 5. Copiar los archivos compilados a la carpeta del servidor web
             cp -r dist/* /var/www/generador_rifasybingos/
 
-            # 5. reiniciar nginx para que tome los cambios
+            # 6. reiniciar nginx para que tome los cambios
             sudo systemctl restart nginx
