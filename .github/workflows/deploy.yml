@@ -16,13 +16,14 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
+          script_stop: true
           script: |
             # Exportar PATH para que encuentre bun/node/npm en sesiones no interactivas
             export PATH="$HOME/.bun/bin:/usr/local/bin:$PATH"
 
             # 1. Ir a la carpeta donde clonaste el repo en el VPS
             cd /opt/generador-de-rifas-y-bingos
-            
+
 
             # 2. Descargar últimos cambios de main
             git pull origin main
