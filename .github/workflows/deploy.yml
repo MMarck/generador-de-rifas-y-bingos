@@ -22,6 +22,7 @@ jobs:
 
             # 1. Ir a la carpeta donde clonaste el repo en el VPS
             cd /opt/generador-de-rifas-y-bingos
+            
 
             # 2. Descargar últimos cambios de main
             git pull origin main
