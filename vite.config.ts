@@ -52,6 +52,7 @@ export default defineConfig(() => {
         },
       }),
     ],
+    base: '/generador_rifasybingos/',
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

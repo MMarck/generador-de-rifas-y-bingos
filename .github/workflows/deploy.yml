@@ -38,8 +38,12 @@ jobs:
             bun install
             bun run build
 
-            # 5. Copiar los archivos compilados a la carpeta del servidor web
+            # 5. Limpiar versión anterior y copiar archivos compilados
+            rm -rf /var/www/generador_rifasybingos/*
+            cp -r dist/* /var/www/generador_rifasybingos
+
+            # 6. Copiar los archivos compilados a la carpeta del servidor web
             cp -r dist/* /var/www/generador_rifasybingos/
 
-            # 6. reiniciar nginx para que tome los cambios
+            # 7. reiniciar nginx para que tome los cambios
             sudo systemctl restart nginx
